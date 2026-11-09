@@ -83,8 +83,14 @@ def read_explanations(path):
         out[n] = (title,a,paras)
     return out
 
+BREAK_AFTER = '=~·→'
+
+
 def esc_keep_tags(t):
     t = html.escape(t,quote=False)
+    # 양쪽 맞춤에서 끊을 수 없는 긴 토큰(3×2=6(개), (가)~(다) 등) 앞 줄의 낱말 간격이 벌어지지 않도록
+    # 이 기호 뒤에 폭 없는 줄바꿈 기회를 둔다
+    t = re.sub('([%s])(?=\\S)' % re.escape(BREAK_AFTER), '\\1\u200b', t)
     return re.sub(r'&lt;(/?(?:b|i|sub|sup)|br\s*/?)&gt;',r'<\1>',t)
 
 class ExplanationAssets:
@@ -126,7 +132,10 @@ class ExplanationAssets:
                       f'style="width:{width:.3f}pt;height:{height:.3f}pt;vertical-align:{vertical}" '
                       f'alt="{html.escape(expression,quote=True)}"/>')
             if not display:
-                line_height=max(13.54,height+2*depth+1)
+                # MuPDF는 그림 높이 전체를 기준선 위에 잡고 vertical-align은 그리기 위치만 옮긴다.
+                # 그래서 기준선 아래로 내려온 부분(depth)만큼만 줄 높이를 늘려 아랫줄과 겹치지 않게 한다.
+                # (예전 height+2*depth+1은 분수 줄 위아래를 두 배 가까이 벌렸다)
+                line_height=13.54+2.4*max(0.0,depth-1.6)
                 result=f'<span style="line-height:{line_height:.3f}pt">'+result+'</span>'
         self.cache[key] = result
         self.heights[key] = height
@@ -203,16 +212,15 @@ def paragraph_html(p, assets=None):
             cols=[]
             for ci,c in enumerate(row):
                 content=inline(c)
-                content=re.sub(r'vertical-align:-[\d.]+pt','vertical-align:middle',content)
+                # MuPDF 줄 상자는 그림 바닥을 기준선에 두므로, 표 칸의 수식은 기준선(0pt)에 맞출 때
+                # 칸의 위아래 여백이 같아진다. middle이나 음수 보정은 수식을 칸 아래 선 쪽으로 처지게 했다.
+                content=re.sub(r'vertical-align:-[\d.]+pt','vertical-align:0pt',content)
                 cell_line_height=11.8
                 if re.fullmatch(r'\$[^$]+\$',c) and '<img ' in content:
                     expression=c[1:-1].strip()
                     height=assets.heights[(expression,False)]
                     if height>10:
                         content=re.sub(r'</?span[^>]*>','',content)
-                        # Measured correction for a tall formula in 8.76pt body
-                        # table text; ordinary one-line expressions keep baseline.
-                        content=content.replace('vertical-align:middle',f'vertical-align:{6.5-height/2:.3f}pt')
                         cell_line_height=max(11.8,height+4)
                 cols.append(f'<td width="{widths[ci]:.2f}" style="width:{widths[ci]:.2f}pt;line-height:{cell_line_height:.2f}pt">{content}</td>')
             rendered.append('<tr>'+''.join(cols)+'</tr>')
